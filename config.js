@@ -45,7 +45,7 @@ module.exports = {
         status: "idle",
         activities: [
             {
-                name: "{Guilds} servers",
+                name: "مجرم قيمز ",
                 type: "WATCHING",
                 data: (client) => {
                     return {
@@ -54,11 +54,11 @@ module.exports = {
                 },
             },
             {
-                name: "Spotify",
+                name: "The Lost On Top",
                 type: "LISTENING",
             },
             {
-                name: "This bot is made by Beban Community🧡",
+                name: "This bot was made by x20",
                 type: "CUSTOM",
             },
         ],
