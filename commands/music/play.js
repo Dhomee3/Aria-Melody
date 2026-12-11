@@ -1,4 +1,5 @@
 const { SlashCommandBuilder, PermissionFlagsBits, EmbedBuilder } = require("discord.js");
+const Guild = require("../../schemas/guild");
 const { logger } = require("../../utils/logger");
 const config = require("../../config");
 
@@ -20,130 +21,108 @@ function checkUrl(link) {
 }
 
 module.exports = {
-	data: new SlashCommandBuilder()
-		.setName("play")
-		.setDescription("Play a track/playlist")
-		.setDMPermission(false)
-		.addStringOption(option => 
-			option.setName("query")
-			.setDescription("The song name/url")
-			.setAutocomplete(true)
-			.setRequired(true)
-		),
+    data: new SlashCommandBuilder()
+        .setName("play")
+        .setDescription("Play a track/playlist")
+        .setDMPermission(false)
+        .addStringOption(option =>
+            option.setName("query")
+                .setDescription("The song name/url")
+                .setAutocomplete(true)
+                .setRequired(true)
+        ),
 
-	run: async ({ interaction, client }) => {
-		const embed = new EmbedBuilder().setColor(config.clientOptions.embedColor);
+    run: async ({ interaction, client }) => {
+        const embed = new EmbedBuilder().setColor(config.clientOptions.embedColor);
+
+        const guildDoc = await Guild.findOne({ guildId: interaction.guildId });
+        if (guildDoc?.playDevOnly) {
+            const devIds = (config.clientOptions.devId || []).map(id => id.trim()).filter(Boolean);
+            if (!devIds.includes(interaction.user.id)) {
+                return interaction.reply({
+                    embeds: [embed.setDescription("`🔒` | `/play` is currently locked to bot developers only.")],
+                    ephemeral: true
+                });
+            }
+        }
 
         if (!interaction.guild.members.me.permissionsIn(interaction.channel).has([PermissionFlagsBits.ViewChannel, PermissionFlagsBits.SendMessages])) {
-            return interaction.reply({ content: "\`❌\` | Bot can't access the channel you're currently in. Please check the bot's permission on this server", ephemeral: true });
+            return interaction.reply({ content: "`❌` | Bot can't access the channel you're currently in. Please check the bot's permission on this server", ephemeral: true });
         }
         if (!interaction.guild.members.me.permissionsIn(interaction.member.voice.channel.id).has([PermissionFlagsBits.ViewChannel, PermissionFlagsBits.Connect])) {
-            return interaction.reply({ content: "\`❌\` | Bot can't connect to the voice channel you're currently in. Please check the bot's permission on this server", ephemeral: true });
+            return interaction.reply({ content: "`❌` | Bot can't connect to the voice channel you're currently in. Please check the bot's permission on this server", ephemeral: true });
         }
 
-		await interaction.deferReply();
-		await interaction.editReply({embeds: [embed.setDescription("\`🔎\` | Searching...")]});
+        await interaction.deferReply();
+        await interaction.editReply({ embeds: [embed.setDescription("`🔎` | Searching...")] });
 
-		const query = interaction.options.getString("query");
-		
-		let player = client.riffy.players.get(interaction.guildId);
+        const query = interaction.options.getString("query");
+
+        let player = client.riffy.players.get(interaction.guildId);
         if (player && player.voiceChannel !== interaction.member.voice.channelId) {
-            return interaction.editReply({ 
-				embeds: [embed.setDescription("\`❌\` | You must be in the same voice channel as the bot.")], 
-				ephemeral: true
-			});
+            return interaction.editReply({
+                embeds: [embed.setDescription("`❌` | You must be in the same voice channel as the bot.")],
+                ephemeral: true
+            });
         } else if (!player) {
-			player = client.riffy.createConnection({
-				defaultVolume: 50,
-				guildId: interaction.guildId,
-				voiceChannel: interaction.member.voice.channelId,
-				textChannel: interaction.channelId,
-				deaf: true
-			});
-		}
+            player = client.riffy.createConnection({
+                defaultVolume: 50,
+                guildId: interaction.guildId,
+                voiceChannel: interaction.member.voice.channelId,
+                textChannel: interaction.channelId,
+                deaf: true
+            });
+        }
 
-		const resolve = await client.riffy.resolve({ query: query, requester: interaction.member });
-		const { loadType, tracks, playlistInfo } = resolve;
+        const resolve = await client.riffy.resolve({ query: query, requester: interaction.member });
+        const { loadType, tracks, playlistInfo } = resolve;
 
-		if (loadType === "playlist") {
-			for (const track of resolve.tracks) {
-				track.info.requester = interaction.member;
-				player.queue.add(track);
-			}
+        if (loadType === "playlist") {
+            for (const track of resolve.tracks) {
+                track.info.requester = interaction.member;
+                player.queue.add(track);
+            }
 
-			await interaction.editReply({ embeds: [embed.setDescription(`\`➕\` | **[${playlistInfo.name}](${query})** • \`${tracks.length}\` Track(s) • ${interaction.member}`)] });
-			if (!player.playing && !player.paused) return player.play();
+            await interaction.editReply({ embeds: [embed.setDescription(`\`➕\` | **[${playlistInfo.name}](${query})** • \`${tracks.length}\` Track(s) • ${interaction.member}`)] });
+            if (!player.playing && !player.paused) return player.play();
 
-		} else if (loadType === "search" || loadType === "track") {
-			const track = tracks.shift();
-				
-			track.info.requester = interaction.member;
-			player.queue.add(track);
+        } else if (loadType === "search" || loadType === "track") {
+            const track = tracks.shift();
 
-			await interaction.editReply({ embeds: [embed.setDescription(`\`➕\` | **[${track.info.title}](${track.info.uri})** • ${interaction.member}`)] });
-			if (!player.playing && !player.paused) return player.play();
+            track.info.requester = interaction.member;
+            player.queue.add(track);
 
-		} else {
-			return interaction.editReply({ embeds: [embed.setDescription("\`❌\` | There were no results found for your query.")] });
-		}
-  	},
-	options: {
-		inVoice: true,
-	},
-	
+            await interaction.editReply({ embeds: [embed.setDescription(`\`➕\` | **[${track.info.title}](${track.info.uri})** • ${interaction.member}`)] });
+            if (!player.playing && !player.paused) return player.play();
 
-	autocomplete: async ({ interaction, client }) => {
-		const focusedValue = interaction.options.getFocused();
-		if (focusedValue.length <= 1) return;
+        } else {
+            return interaction.editReply({ embeds: [embed.setDescription("`❌` | There were no results found for your query.")] });
+        }
+    },
+    options: {
+        inVoice: true,
+    },
 
-		const urlCheck = checkUrl(focusedValue);
-		if (urlCheck) {
-			return interaction.respond([{ name: `${urlCheck.type.charAt(0).toUpperCase() + urlCheck.type.slice(1)} URL`, value: urlCheck.url }]);
-		}
+    autocomplete: async ({ interaction, client }) => {
+        const focusedValue = interaction.options.getFocused();
+        if (focusedValue.length <= 1) return;
 
-		let spotifyChoices = [];
-		try {
-			const spotifyResults = await client.spotify.searchTracks(focusedValue, { limit: 10 });
-			spotifyChoices = spotifyResults.body.tracks.items.map(track => ({
-				name: `${track.name} - ${track.artists.map(artist => artist.name).join(', ')}`,
-				value: track.external_urls.spotify
-			}));
-		} catch (err) {
-			logger(`Error fetching Spotify results: ${err}`);
-		}
+        const urlCheck = checkUrl(focusedValue);
+        if (urlCheck) {
+            return interaction.respond([{ name: `${urlCheck.type.charAt(0).toUpperCase() + urlCheck.type.slice(1)} URL`, value: urlCheck.url }]);
+        }
 
-		return interaction.respond(spotifyChoices.slice(0, 10)).catch(() => {});
+        let spotifyChoices = [];
+        try {
+            const spotifyResults = await client.spotify.searchTracks(focusedValue, { limit: 10 });
+            spotifyChoices = spotifyResults.body.tracks.items.map(track => ({
+                name: `${track.name} - ${track.artists.map(artist => artist.name).join(', ')}`,
+                value: track.external_urls.spotify
+            }));
+        } catch (err) {
+            logger(`Error fetching Spotify results: ${err}`);
+        }
 
-		/** 
-		 * I've switched the autocomplete result from youtube-sr to spotify-web-api-node
-		 * You can still use this if you want
-
-		const yt = require("youtube-sr").default;
-		
-		const focusedValue = interaction.options.getFocused();
-	
-		if (/^(http|https):\/\//.test(focusedValue.toLocaleLowerCase())) {
-			return interaction.respond([{ name: "URL", value: focusedValue }]);
-		  }
-		const random = "ytsearch"[Math.floor(Math.random() * "ytsearch".length)];
-		const results = await yt.search(focusedValue || random, { safeSearch: false, limit: 15 });
-	
-		const choices = [];
-		for (const video of results) {
-			choices.push({ name: video.title, value: video.url });
-		}
-	
-		const filteredChoices = choices.filter((m) =>
-			m.name.toLocaleLowerCase().includes(focusedValue.toLocaleLowerCase())
-		);
-	
-		const result = filteredChoices.map((choice) =>{
-			return {
-				name: choice.name,
-				value: choice.value
-			}
-		});
-		interaction.respond(result.slice(0, 15)).catch(() => {});
-		*/
-	}
+        return interaction.respond(spotifyChoices.slice(0, 10)).catch(() => {});
+    }
 };
