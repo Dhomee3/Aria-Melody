@@ -62,7 +62,7 @@ module.exports = {
                         inline: false,
                     },
                 ])
-                .setFooter({ text: "Beban Community💖" })
+                .setFooter({ text: "Pleasure" })
 
             return interaction.reply({
                 embeds: [embed]
